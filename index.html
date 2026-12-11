@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Caixa-Preta dos Dados</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Stencil+One&display=swap">
+<style>
+/* Layout: one column; two crates side by side, then the 36 paths, then the dice-count slider.
+   Grey = origin unknown. Colour appears only once the mechanism is known. */
+:root{
+  --c12:var(--chart-1,#c2571a); --c6:var(--chart-2,#0f7f86);
+  --unk:var(--muted-foreground,#6b6f76); --line:var(--border,#dcdee2);
+  --stencil:"Saira Stencil One",Impact,"Arial Narrow",sans-serif;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--background,#fff);color:var(--foreground,#191b1f);font:15px/1.5 var(--font-sans,system-ui,sans-serif);font-variant-numeric:tabular-nums}
+main{max-width:860px;margin:0 auto;padding:20px 16px 28px;display:grid;gap:52px}
+section{display:grid;gap:16px;min-width:0}
+h1,h2{font-family:var(--stencil);font-weight:400;line-height:1.1;margin:0;text-wrap:balance}
+h1{font-size:34px}h2{font-size:25px}
+p{margin:0;max-width:65ch}
+.soft{color:var(--muted-foreground,#6b6f76)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:inherit;min-height:38px;padding:6px 14px;border:1px solid var(--line);border-radius:6px;background:var(--secondary,#f1f2f4);color:var(--secondary-foreground,#191b1f);cursor:pointer}
+button:hover:not(:disabled){background:var(--accent,#e6e8eb);color:var(--accent-foreground,#191b1f)}
+button.main,button[aria-pressed=true]{background:var(--primary,#191b1f);color:var(--primary-foreground,#fff);border-color:transparent}
+button.main:hover:not(:disabled){background:var(--primary,#191b1f);color:var(--primary-foreground,#fff);opacity:.88}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--ring,#3b82f6);outline-offset:2px}
+label{display:flex;gap:8px;align-items:center;cursor:pointer}
+input{accent-color:var(--primary,#191b1f)}
+
+.crates{margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.side{min-width:0;display:grid;gap:10px;--col:var(--unk)}
+.side.d12{--col:var(--c12)}.side.d6{--col:var(--c6)}
+/* the crate is a physical black object in both themes */
+.crate{position:relative;background:#17191d;color:#f3f4f5;border:1px solid #464a52;border-radius:4px;padding:26px 14px 14px;display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}
+.lid{position:absolute;left:-1px;right:-1px;top:-1px;height:14px;background:#2b2e34;border:1px solid #464a52;border-radius:4px 4px 0 0;transform-origin:0 100%;transition:transform .5s cubic-bezier(.3,1.5,.5,1)}
+.open .lid{transform:rotate(-5deg)}
+.inside{height:76px;display:flex;align-items:center;gap:6px;font:400 60px/1 var(--stencil)}
+.inside svg{width:62px;height:62px;flex:0 1 62px;min-width:0}
+.slot{background:#f3f4f5;color:#17191d;border-radius:3px;min-width:64px;height:64px;display:grid;place-items:center;font:700 34px/1 var(--font-sans,system-ui,sans-serif)}
+.shake{animation:shake .35s}
+@keyframes shake{20%{transform:translate(-4px,1px) rotate(-1.2deg)}45%{transform:translate(4px,-2px) rotate(1.2deg)}70%{transform:translate(-2px,0)}}
+.plot{position:relative;height:150px;display:grid;grid-template-columns:repeat(12,1fr);gap:3px;align-items:end;border-bottom:1px solid var(--unk)}
+.cell{position:relative;height:100%}
+.bar{position:absolute;inset:auto 0 0;background:var(--col);transition:height .25s,background .4s}
+.bar.blocks{-webkit-mask:repeating-linear-gradient(to top,#000 0 calc(var(--u) - 2px),transparent 0 var(--u));mask:repeating-linear-gradient(to top,#000 0 calc(var(--u) - 2px),transparent 0 var(--u))}
+.exp{position:absolute;left:-1px;right:-1px;height:0;border-top:2px dashed var(--foreground,#191b1f);transition:bottom .25s}
+.axis{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;text-align:center;font-size:12px;color:var(--muted-foreground,#6b6f76)}
+.status{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0;display:grid;gap:12px}
+.status strong{font-size:17px}
+.meter{display:grid;gap:5px}
+.track{height:12px;background:var(--muted,#eceef0);position:relative;border-radius:6px}
+.track::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--unk)}
+.pin{position:absolute;top:-5px;width:8px;height:22px;margin-left:-4px;border-radius:3px;background:var(--foreground,#191b1f);transition:left .3s;z-index:1}
+.ends{display:flex;justify-content:space-between;gap:12px;font-size:13px}
+
+.lat{position:relative;--h:28px}
+.tile{position:absolute;width:calc(100%/12 - 3px);height:calc(var(--h) - 3px);display:grid;place-items:center;font-size:11.5px;background:var(--c6);color:var(--background,#fff);border-radius:2px;transition:left .6s,bottom .6s,opacity .2s;white-space:nowrap}
+.tile.big{background:var(--c12);height:calc(var(--h)*3 - 3px);font-size:16px;font-weight:700}
+.tile.dim{background:color-mix(in srgb,var(--c6) 20%,var(--background,#fff));color:var(--foreground,#191b1f)}.tile.big.dim{background:color-mix(in srgb,var(--c12) 20%,var(--background,#fff))}
+.pick button{padding:0;min-height:34px;min-width:0;font-size:13px;border-radius:4px}
+.pick{border-top:1px solid var(--unk);padding-top:6px}
+.lab{font-weight:600;font-size:14px}
+.lab.a{color:var(--c12)}.lab.b{color:var(--c6)}
+.read{min-height:48px}
+
+#clt{width:100%;height:auto;display:block}
+#clt text{fill:var(--muted-foreground,#6b6f76);font-size:13px;font-family:var(--font-sans,system-ui,sans-serif)}
+input[type=range]{width:min(320px,100%)}
+@media(max-width:560px){.crates{gap:12px}.crate{padding:22px 8px 10px;gap:6px}.slot{min-width:44px;height:48px;font-size:25px}.inside{font-size:44px;height:56px;gap:3px}.inside svg{width:42px;height:42px;flex-basis:42px}.tile{font-size:9.5px}.axis{font-size:10px}.plot,.axis{gap:2px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<section>
+  <h1>Qual caixa tem os dois dados?</h1>
+  <p>Uma caixa joga 1 D12. A outra joga 2D6 e só mostra a soma. Você vê apenas o número que sai. Jogue, olhe as pilhas e aposte.</p>
+  <div class="crates" id="crates"></div>
+  <div class="row">
+    <button class="main" data-n="1">Jogar 1 vez</button>
+    <button data-n="10">+10</button><button data-n="100">+100</button><button data-n="1000">+1.000</button>
+    <span class="soft" id="count"></span>
+  </div>
+  <div class="status">
+    <div id="msg" aria-live="polite"></div>
+    <div class="row" id="bets"></div>
+    <div class="meter" id="meter" hidden>
+      <div class="track"><div class="pin" id="pin"></div></div>
+      <div class="ends"><span id="ma"></span><span id="mb" style="text-align:right"></span></div>
+    </div>
+  </div>
+  <div class="row" style="gap:8px 22px">
+    <label><input type="checkbox" id="hint">Mostrar a conta de probabilidade</label>
+    <label><input type="checkbox" id="no1" checked>D12 relança quando sai 1</label>
+  </div>
+  <p class="soft" id="no1txt"></p>
+</section>
+
+<section>
+  <h2>A caixa esconde os caminhos, mas não apaga</h2>
+  <p>Cada par dos 2D6 vale 1 chance em 36. Cada face do D12 vale 3 em 36, por isso o bloco é três vezes mais alto. As duas caixas têm a mesma área total, distribuída de outro jeito. Toque em um resultado.</p>
+  <div class="lab a">1 D12: um caminho por resultado</div>
+  <div class="lat" id="l12" style="height:84px"></div>
+  <div class="lab b">2D6: 36 pares possíveis</div>
+  <div class="lat" id="l6" style="height:168px"></div>
+  <div class="axis pick" id="pick"></div>
+  <p class="read" id="read" aria-live="polite"></p>
+  <div class="row"><button id="split">Separar os pares</button></div>
+</section>
+
+<section>
+  <h2>O D12 também vira sino, se você somar vários</h2>
+  <p>Jogar o mesmo dado mais vezes só deixa a forma dele mais nítida. O que muda a forma é somar mais dados em cada jogada.</p>
+  <div class="row">
+    <button id="f12" aria-pressed="true">D12</button><button id="f6" aria-pressed="false">D6</button>
+    <label for="n" style="flex:1 1 260px;flex-wrap:wrap"><span id="nl" style="min-width:128px"></span><input type="range" id="n" min="1" max="10" value="1"></label>
+  </div>
+  <svg id="clt" viewBox="0 0 800 280" role="img" aria-labelledby="cltread"></svg>
+  <p id="cltread" aria-live="polite"></p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id), fmt=(x,d=0)=>x.toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
+const r=n=>1+Math.floor(Math.random()*n), ways=s=>s<2||s>12?0:6-Math.abs(s-7);
+const pD6=v=>ways(v)/36, pD12=v=>no1?(v===1?0:1/11):1/12;
+let no1=true, boxes, guess=null, wins=0, rounds=0;
+
+function poly(cx,cy,R,n,rot){return Array.from({length:n},(_,i)=>{const a=rot+i*2*Math.PI/n;return[cx+R*Math.cos(a),cy+R*Math.sin(a)]})}
+const pts=p=>p.map(q=>q.map(v=>v.toFixed(1)).join()).join(' ');
+function svg12(v){const o=poly(50,50,46,10,-Math.PI/2),i=poly(50,50,27,5,-Math.PI/2);
+  return `<svg viewBox="0 0 100 100" aria-label="D12"><g fill="none" stroke="#f3f4f5" stroke-width="3" stroke-linejoin="round"><polygon points="${pts(o)}"/><polygon points="${pts(i)}"/>${i.map((p,k)=>`<path d="M${p}L${o[k*2]}"/>`).join('')}</g><text x="50" y="59" text-anchor="middle" fill="#f3f4f5" font-size="25" font-weight="700" font-family="system-ui">${v}</text></svg>`}
+function svg6(v){const P={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]}[v];
+  return `<svg viewBox="0 0 100 100" aria-label="D6: ${v}"><rect x="7" y="7" width="86" height="86" rx="14" fill="none" stroke="#f3f4f5" stroke-width="4"/>${P.map(k=>`<circle cx="${26+24*(k%3)}" cy="${26+24*Math.floor(k/3)}" r="8" fill="#f3f4f5"/>`).join('')}</svg>`}
+
+$('crates').innerHTML=['A','B'].map(L=>`<div class="side" id="s${L}"><div class="crate"><div class="lid"></div><div class="inside"></div><div class="slot"></div></div><div class="plot">${'<div class="cell"><div class="bar"></div><div class="exp" hidden></div></div>'.repeat(12)}</div><div class="axis">${Array.from({length:12},(_,i)=>`<span>${i+1}</span>`).join('')}</div></div>`).join('');
+
+function fresh(){
+  const f=Math.random()<.5; guess=null;
+  boxes=['A','B'].map((L,i)=>({L,two:(i===0)===f,c:Array(13).fill(0),n:0,last:0,dice:[]}));
+  roll(5);
+}
+function roll(k){
+  for(const b of boxes){
+    for(let i=0;i<k;i++){
+      if(b.two)b.dice=[r(6),r(6)]; else do b.dice=[r(12)]; while(no1&&b.dice[0]===1);
+      b.last=b.dice.reduce((x,y)=>x+y); b.c[b.last]++; b.n++;
+    }
+    const el=$('s'+b.L).querySelector('.crate'); el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake');
+  }
+  draw();
+}
+function posterior(){ // P(caixa A tem os 2D6)
+  const [a,b]=boxes; if(a.c[1])return 0; if(b.c[1])return 1;
+  let l=0; for(let v=2;v<=12;v++) l+=(a.c[v]-b.c[v])*Math.log(pD6(v)/pD12(v));
+  return 1/(1+Math.exp(-l));
+}
+const pc=p=>p>.9999?'mais de 99,99%':p<.0001?'menos de 0,01%':fmt(p*100,p>.99||p<.01?2:0)+'%';
+function draw(){
+  const top=Math.max(8,...boxes.flatMap(b=>b.c))*1.06, open=guess!==null, H=150;
+  for(const b of boxes){
+    const s=$('s'+b.L); s.className='side'+(open?(b.two?' d6':' d12'):'');
+    s.querySelector('.crate').classList.toggle('open',open);
+    s.querySelector('.slot').textContent=b.last;
+    s.querySelector('.inside').innerHTML=open?(b.two?b.dice.map(svg6).join(''):svg12(b.dice[0])):b.L;
+    s.querySelectorAll('.cell').forEach((c,i)=>{
+      const v=i+1,bar=c.children[0],e=c.children[1];
+      bar.style.height=b.c[v]/top*H+'px'; bar.style.setProperty('--u',H/top+'px'); bar.classList.toggle('blocks',top<20);
+      c.title=`Resultado ${v}: ${fmt(b.c[v])} de ${fmt(b.n)}`;
+      const x=(b.two?pD6(v):pD12(v))*b.n; e.hidden=!open||!x; e.style.bottom=Math.min(x/top*H,H)+'px';
+    });
+  }
+  const n=boxes[0].n, p=posterior(), one=boxes.find(b=>b.c[1]);
+  $('count').textContent=fmt(n)+' jogadas por caixa';
+  $('meter').hidden=!($('hint').checked||open);
+  $('pin').style.left=(1-p)*100+'%';
+  $('ma').textContent='2D6 na A: '+pc(p); $('mb').textContent='2D6 na B: '+pc(1-p);
+  if(!open){
+    $('msg').innerHTML=one?`<strong>Saiu 1 na caixa ${one.L}.</strong> Dois dados somam no mínimo 2, então essa caixa só pode ter o D12.`
+      :`<strong>Onde estão os 2D6?</strong> ${n<20?'Com poucas jogadas, as duas pilhas ainda se confundem.':n<150?'Procure a caixa que se acumula perto do 7.':'Agora cada mecanismo já deixou a sua marca.'}`;
+    $('bets').innerHTML='<button data-g="A">Aposto na A</button><button data-g="B">Aposto na B</button>';
+  }else{
+    const t=boxes.find(b=>b.two).L, ok=guess.g===t;
+    $('msg').innerHTML=`<strong>${ok?'Acertou':'Errou'}: os 2D6 estão na ${t}.</strong> Você apostou com ${fmt(guess.n)} jogadas, quando a sua escolha tinha ${pc(guess.p)} de chance de estar certa. A linha tracejada é o esperado em teoria. Continue jogando e veja as barras chegarem nela.`;
+    $('bets').innerHTML=`<button class="main" data-g="new">Embaralhar e jogar de novo</button><span class="soft">Placar: ${wins} de ${rounds}</span>`;
+  }
+  $('no1txt').textContent=no1?'Assim as duas caixas mostram só números de 2 a 12, e a única pista é a frequência de cada um.':'Com o D12 comum, um único 1 já entrega a caixa. Em média, ele aparece a cada 12 jogadas.';
+}
+document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>roll(+b.dataset.n));
+$('bets').onclick=e=>{const g=e.target.dataset.g; if(!g)return; if(g==='new')return fresh();
+  const p=posterior(); guess={g,n:boxes[0].n,p:g==='A'?p:1-p}; rounds++; if(boxes.find(b=>b.two).L===g)wins++; draw();};
+$('hint').onchange=draw;
+$('no1').onchange=e=>{no1=e.target.checked; fresh()};
+
+// 36 caminhos
+let split=false, sel=7;
+const place=(el,c)=>el.style.left=c*100/12+'%';
+for(let v=1;v<=12;v++){const t=document.createElement('div');t.className='tile big';t.textContent=v;t.dataset.s=v;place(t,v-1);t.style.bottom=0;$('l12').append(t);
+  const b=document.createElement('button');b.textContent=v;b.setAttribute('aria-label','Ver resultado '+v);b.onclick=()=>{sel=v;lattice()};$('pick').append(b)}
+for(let a=1;a<=6;a++)for(let b=1;b<=6;b++){const t=document.createElement('div');t.className='tile';t.textContent=a+'+'+b;Object.assign(t.dataset,{a,b,s:a+b});$('l6').append(t)}
+function lattice(){
+  document.querySelectorAll('.tile').forEach(t=>{const{a,b,s}=t.dataset;
+    if(a){place(t,split?+b+2:s-1);t.style.bottom=`calc(var(--h)*${split?a-1:a-Math.max(1,s-6)})`}
+    t.classList.toggle('dim',+s!==sel)});
+  [...$('pick').children].forEach((b,i)=>b.setAttribute('aria-pressed',i+1===sel));
+  const w=ways(sel);
+  $('read').innerHTML=`<strong>Resultado ${sel}.</strong> No D12: 1 caminho em 12 (8,33%). Nos 2D6: ${w?`${w} ${w>1?'caminhos':'caminho'} em 36 (${fmt(w/.36,2)}%).`:'impossível, porque a menor soma é 2.'}${sel===7?' A caixa não conta se foi 1+6 ou 3+4, mas o 7 continua saindo por seis motivos diferentes.':''}`;
+  $('split').textContent=split?'Empilhar pela soma':'Separar os pares';
+}
+$('split').onclick=()=>{split=!split;lattice()};
+
+// soma de n dados
+let F=12;
+function dist(n,f){let d=[1];for(let k=0;k<n;k++){const e=Array(d.length+f-1).fill(0);d.forEach((p,i)=>{for(let j=0;j<f;j++)e[i+j]+=p/f});d=e}return d}
+function clt(){
+  const n=+$('n').value,d=dist(n,F),mu=n*(F+1)/2,sd=Math.sqrt(n*(F*F-1)/12),N=x=>Math.exp(-((x-mu)**2)/2/sd/sd)/sd/Math.sqrt(2*Math.PI);
+  const lo=n-.5-sd*.8,hi=n*F+.5+sd*.8,X=x=>10+(x-lo)/(hi-lo)*780,mx=Math.max(N(mu),...d)*1.08,Y=p=>240-p/mx*225,w=X(1)-X(0);
+  let path='';for(let i=0;i<=160;i++){const x=lo+(hi-lo)*i/160;path+=(i?'L':'M')+X(x).toFixed(1)+' '+Y(N(x)).toFixed(1)}
+  $('clt').innerHTML=d.map((p,i)=>`<rect x="${X(n+i-.5)+w*.06}" y="${Y(p)}" width="${w*.88}" height="${240-Y(p)}" style="fill:var(${F===12?'--c12':'--c6'})"/>`).join('')
+   +`<line x1="10" x2="790" y1="240" y2="240" style="stroke:var(--unk)"/><path d="${path}" style="fill:none;stroke:var(--foreground,#191b1f);stroke-width:2.5"/>`
+   +[[n,n],[mu,'média '+fmt(mu,mu%1?1:0)],[n*F,n*F]].map(([x,t])=>`<text x="${X(x)}" y="262" text-anchor="middle">${t}</text>`).join('');
+  const gap=d.reduce((s,p,i)=>s+Math.abs(p-N(n+i)),0)/d.reduce((s,p,i)=>s+p,0)/2;
+  $('nl').textContent=`Somar ${n} ${n>1?'dados':'dado'}`;
+  $('cltread').innerHTML=`<strong>${n}D${F}: ${n===1?'plano':n===2?'triângulo':n<5?'quase um sino':'sino'}.</strong> A linha é a curva normal com a mesma média e o mesmo desvio. Distância entre as barras e a curva: ${fmt(gap*100,1)}%.${n===1?' Aumente o número de dados para ver a forma mudar.':''}`;
+  $('f12').setAttribute('aria-pressed',F===12);$('f6').setAttribute('aria-pressed',F===6);
+}
+$('n').oninput=clt;$('f12').onclick=()=>{F=12;clt()};$('f6').onclick=()=>{F=6;clt()};
+fresh();lattice();clt();
+</script>
+</body>
+</html>

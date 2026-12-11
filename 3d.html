@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Caixa-Preta 3D</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Stencil+One&display=swap">
+<style>
+/* Layout: a fixed-look 3D stage on top, themed controls and one live sentence below it. */
+:root{--line:var(--border,#dcdee2);--stencil:"Saira Stencil One",Impact,"Arial Narrow",sans-serif;--stage:#17424a}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--background,#fff);color:var(--foreground,#191b1f);font:15px/1.5 var(--font-sans,system-ui,sans-serif);font-variant-numeric:tabular-nums}
+main{max-width:980px;margin:0 auto;padding:16px;display:grid;gap:14px}
+h1{font:400 30px/1.1 var(--stencil);margin:0}
+p{margin:0;max-width:70ch}
+.soft{color:var(--muted-foreground,#6b6f76)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.top{justify-content:space-between;gap:12px}
+button{font:inherit;min-height:38px;padding:6px 14px;border:1px solid var(--line);border-radius:6px;background:var(--secondary,#f1f2f4);color:var(--secondary-foreground,#191b1f);cursor:pointer}
+button:hover{background:var(--accent,#e6e8eb);color:var(--accent-foreground,#191b1f)}
+button.main,button[aria-pressed=true]{background:var(--primary,#191b1f);color:var(--primary-foreground,#fff);border-color:transparent}
+button.main:hover{opacity:.88}
+:focus-visible{outline:2px solid var(--ring,#3b82f6);outline-offset:2px}
+label{display:flex;gap:8px;align-items:center;cursor:pointer}
+input{accent-color:var(--primary,#191b1f)}
+#stage{position:relative;height:500px;background:var(--stage);border-radius:6px;overflow:hidden;cursor:grab}
+#stage:active{cursor:grabbing}
+#stage canvas{display:block}
+#fail{position:absolute;inset:0;display:grid;place-items:center;padding:24px;color:#f1ede0;text-align:center}
+.panel{display:grid;gap:14px}
+.msg{min-height:46px}.msg strong{font-size:17px}
+.track{height:12px;background:var(--muted,#eceef0);position:relative;border-radius:6px}
+.track::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--muted-foreground,#6b6f76)}
+.pin{position:absolute;top:-5px;width:8px;height:22px;margin-left:-4px;border-radius:3px;background:var(--foreground,#191b1f);z-index:1}
+.ends{display:flex;justify-content:space-between;gap:12px;font-size:13px;margin-top:6px}
+@media(max-width:600px){#stage{height:620px}#stage.paths{height:380px}}
+</style>
+</head>
+<body>
+<main>
+  <div class="row top">
+    <h1>Caixa-Preta 3D</h1>
+    <div class="row"><button id="m1" aria-pressed="true">As duas caixas</button><button id="m2" aria-pressed="false">Todos os caminhos</button></div>
+  </div>
+  <div id="stage"><div id="fail" hidden>O 3D não carregou. A página precisa de internet para baixar o three.js e de um navegador com WebGL.</div></div>
+
+  <div class="panel" id="p1">
+    <div class="row">
+      <button class="main" data-n="1">Jogar 1 vez</button><button data-n="10">+10</button><button data-n="100">+100</button><button data-n="1000">+1.000</button>
+      <span class="soft" id="count"></span>
+    </div>
+    <p class="msg" id="msg"></p>
+    <div class="row" id="bets"></div>
+    <div id="meter" hidden><div class="track"><div class="pin" id="pin"></div></div><div class="ends"><span id="ma"></span><span id="mb"></span></div></div>
+    <div class="row" style="gap:8px 22px">
+      <label><input type="checkbox" id="hint">Mostrar a conta de probabilidade</label>
+      <label><input type="checkbox" id="no1" checked>D12 relança quando sai 1</label>
+    </div>
+  </div>
+
+  <div class="panel" id="p2" hidden>
+    <div class="row">
+      <button class="main" id="drop">Soltar e empilhar</button>
+      <span class="row" id="kinds"></span>
+    </div>
+    <p class="msg" id="read"></p>
+    <p class="soft">Cada cubo é uma combinação possível dos dados. Quanto mais amarelo, mais combinações dão a mesma soma. Passe o mouse ou toque em um cubo.</p>
+  </div>
+  <p class="soft">Arraste a cena para girar.</p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const $=id=>document.getElementById(id), fmt=(x,d=0)=>x.toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
+const r=n=>1+Math.floor(Math.random()*n), clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)), mix=(a,b,t)=>a+(b-a)*t;
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches, stage=$('stage');
+function start(){
+THREE.ColorManagement.legacyMode=false;
+const V=(x,y,z)=>new THREE.Vector3(x,y,z), C=h=>new THREE.Color(h);
+const BONE=C('#ece6d6'), C12=C('#f58b3d'), C6=C('#5fd6c3'), BG=C('#17424a');
+const ren=new THREE.WebGLRenderer({antialias:true}); ren.outputEncoding=THREE.sRGBEncoding; ren.setPixelRatio(Math.min(devicePixelRatio,2));
+ren.shadowMap.enabled=true; ren.shadowMap.type=THREE.PCFSoftShadowMap; stage.prepend(ren.domElement);
+const cam=new THREE.PerspectiveCamera(32,1,1,300), ctl=new THREE.OrbitControls(cam,ren.domElement);
+ctl.enableZoom=ctl.enablePan=false; ctl.enableDamping=true; ren.domElement.style.touchAction='pan-y';
+const scene=new THREE.Scene(); scene.background=BG;
+scene.add(new THREE.HemisphereLight('#ffffff','#3c6a70',.75));
+const sun=new THREE.DirectionalLight('#fff4e0',.95); sun.position.set(-9,26,22); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048); sun.shadow.bias=-.0006; sun.shadow.normalBias=.03;
+Object.assign(sun.shadow.camera,{left:-18,right:18,top:22,bottom:-18,near:1,far:80}); scene.add(sun);
+
+function tex(w,h,paint){const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.textAlign='center';g.textBaseline='middle';paint(g,w,h);const t=new THREE.CanvasTexture(c);t.encoding=THREE.sRGBEncoding;t.anisotropy=8;return t}
+const decal=(t,w,h)=>new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:t,transparent:true,depthWrite:false}));
+const STD=(c,o={})=>new THREE.MeshStandardMaterial({color:c,roughness:.55,...o});
+const box=(w,h,d,m,x=0,y=0,z=0)=>{const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);b.position.set(x,y,z);b.castShadow=b.receiveShadow=true;return b};
+
+/* ---------- dados: cada face guarda a rotação que a traz para a frente ---------- */
+const Z=V(0,0,1);
+function die(F){
+  const g=new THREE.Group(), q={}, col=F===12?C12:C6; let body,faces=[],dist,size;
+  if(F===12){
+    const geo=new THREE.DodecahedronGeometry(1.3); body=new THREE.Mesh(geo,STD(col,{flatShading:true,roughness:.35}));
+    const p=geo.attributes.position;
+    for(let f=0;f<12;f++){const c=V(0,0,0);for(let i=0;i<9;i++)c.add(V().fromBufferAttribute(p,f*9+i));faces.push(c.normalize())}
+    dist=1.3*.7947; size=1.05;
+  }else{
+    body=new THREE.Mesh(new THREE.BoxGeometry(1.75,1.75,1.75),STD(col,{roughness:.35}));
+    faces=[V(0,0,1),V(0,0,-1),V(0,1,0),V(0,-1,0),V(1,0,0),V(-1,0,0)]; dist=.875; size=1.6;
+  }
+  body.castShadow=true; g.add(body);
+  let lo=1; const val=Array(F).fill(0);
+  faces.forEach((n,i)=>{if(val[i])return;val[i]=lo;val[faces.findIndex(m=>m.dot(n)<-.99)]=F+1-lo;lo++});
+  faces.forEach((n,i)=>{const v=val[i], d=decal(tex(128,128,(x,w)=>{x.fillStyle='#14201f';
+      if(F===12){x.font='700 84px system-ui';x.fillText(v,64,68);if(v===6||v===9)x.fillRect(42,106,44,7)}
+      else ({1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]})[v].forEach(k=>{x.beginPath();x.arc(28+36*(k%3),28+36*Math.floor(k/3),12,0,7);x.fill()})
+    }),size,size);
+    d.position.copy(n).multiplyScalar(dist+.012); d.quaternion.setFromUnitVectors(Z,n); g.add(d); q[v]=d.quaternion.clone().invert()});
+  return {g,q};
+}
+
+/* ---------- cena 1: duas caixas ---------- */
+const s1=new THREE.Group(), H=7.4, BY=8.6, MAXC=30, POOL=1500, unitGeo=new THREE.BoxGeometry(1,1,1), dummy=new THREE.Object3D();
+scene.add(s1);
+let no1=true, guess=null, wins=0, rounds=0, unit=.6;
+const dark=STD('#0f2f35',{roughness:.9});
+function side(L){
+  const g=new THREE.Group(); s1.add(g);
+  g.add(box(12.6,.9,2.6,dark,0,-.47,0), box(.35,BY+.6,.35,dark,-3.6,BY/2-.3,-1.7), box(.35,BY+.6,.35,dark,3.3,BY/2-.3,-1.7));
+  const ax=decal(tex(1512,108,x=>{x.fillStyle='#ece6d6';x.font='600 58px system-ui';for(let i=1;i<=12;i++)x.fillText(i,36+(i-.5)*120,56)}),12.6,.9); ax.position.set(0,-.47,1.32); g.add(ax);
+  const mat=STD(BONE.clone()), bars=[], marks=[];
+  const inst=n=>{const m=new THREE.InstancedMesh(unitGeo,mat,n);m.castShadow=m.receiveShadow=true;m.frustumCulled=false;m.count=0;g.add(m);return m};
+  const cubes=inst(12*(MAXC+1)), rain=inst(POOL);
+  for(let i=0;i<12;i++){const b=new THREE.Mesh(unitGeo,mat);b.castShadow=b.receiveShadow=true;b.position.x=i-5.5;g.add(b);bars.push(b);
+    const k=new THREE.Mesh(unitGeo,new THREE.MeshBasicMaterial({color:'#ffffff'}));k.position.x=i-5.5;k.scale.set(1,.07,1.1);k.visible=false;g.add(k);marks.push(k)}
+  const crate=new THREE.Group(); crate.position.set(-1.9,BY+1.8,-.6); g.add(crate);
+  const wall=new THREE.Mesh(new THREE.BoxGeometry(6,3.6,3.4),STD('#101216',{transparent:true,roughness:.4})); wall.castShadow=true; wall.renderOrder=2; crate.add(wall);
+  const edge=new THREE.LineSegments(new THREE.EdgesGeometry(wall.geometry),new THREE.LineBasicMaterial({color:'#8fa5a8'})); crate.add(edge);
+  const paintL=x=>{x.clearRect(0,0,256,256);x.fillStyle='#ece6d6';x.font='400 210px "Saira Stencil One",Impact,sans-serif';x.fillText(L,128,138)};
+  const letter=decal(tex(256,256,paintL),2.9,2.9); letter.position.z=1.72; letter.renderOrder=3; crate.add(letter);
+  document.fonts&&document.fonts.load('200px "Saira Stencil One"').then(()=>{paintL(letter.material.map.image.getContext('2d'));letter.material.map.needsUpdate=true;wake(60)}).catch(()=>{});
+  g.add(box(3.5,3.6,1,STD('#101216',{roughness:.4}),3.15,BY+1.8,-.6));
+  const scr=decal(tex(256,256,()=>{}),3.1,3.1); scr.position.set(3.15,BY+1.8,-.08); g.add(scr);
+  const all={12:[die(12)],6:[die(6),die(6)]}; [...all[12],...all[6]].forEach(d=>crate.add(d.g));
+  return {L,g,mat,bars,marks,cubes,rain,crate,wall,letter,scr,all,open:0,c:Array(13).fill(0),n:0,flying:[],dice:[],shown:'',anim:null};
+}
+const S=[side('A'),side('B')];
+const pD6=v=>v<2||v>12?0:(6-Math.abs(v-7))/36, pD12=v=>no1?(v===1?0:1/11):1/12;
+function throwOne(s){let d; if(s.two)d=[r(6),r(6)]; else do d=[r(12)]; while(no1&&d[0]===1); return {d,v:d.reduce((a,b)=>a+b)}}
+function screen(s,tk){
+  const cap=guess?(s.two?tk.d.join(' + '):'D12'):'resultado', key=tk.v+cap; if(key===s.shown)return; s.shown=key; s.last=tk;
+  const t=s.scr.material.map,x=t.image.getContext('2d'); x.clearRect(0,0,256,256); x.fillStyle=guess?(s.two?'#5fd6c3':'#f58b3d'):'#ece6d6';
+  x.font='700 136px system-ui'; x.fillText(tk.v,128,108); x.font='500 38px system-ui'; x.fillText(cap,128,212); t.needsUpdate=true;
+}
+function roll(k,instant){
+  const now=performance.now()/1000, dur=instant||RM?0:{1:.9,10:1.5,100:2.2,1000:3.2}[k];
+  for(const s of S){
+    let tk; for(let i=0;i<k;i++){tk=throwOne(s); if(dur){tk.t=now+(k===1?dur:i/(k-1)*dur);s.flying.push(tk)}else{s.c[tk.v]++;s.n++}}
+    if(!dur)screen(s,tk);
+    s.anim={t0:now,dur:dur||.001,d:tk.d,ax:tk.d.map(()=>V(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize()),spin:9+dur*9};
+  }
+  ui(); wake(dur*1000+1200);
+}
+function fresh(){
+  const f=Math.random()<.5; guess=null;
+  S.forEach((s,i)=>{s.two=(i===0)===f;s.c.fill(0);s.n=0;s.flying=[];s.shown='';s.all[12].forEach(d=>d.g.visible=!s.two);s.all[6].forEach(d=>d.g.visible=s.two)});
+  roll(5,true);
+}
+const q1=new THREE.Quaternion();
+function upd1(t,dt){
+  let landed=false, busy=false;
+  for(const s of S){
+    let j=0; for(const k of s.flying){if(t-k.t>=.75){s.c[k.v]++;s.n++;landed=true}else s.flying[j++]=k} s.flying.length=j; if(j)busy=true;
+  }
+  const top=Math.max(1,...S.flatMap(s=>s.c)), goal=Math.min(.62,H/top), ease=RM?1:1-Math.exp(-dt*7);
+  unit=mix(unit,goal,unit>goal*3?1:ease); if(Math.abs(unit-goal)>goal*.004)busy=true;
+  for(const s of S){
+    const want=guess?1:0; s.open=RM?want:s.open+clamp(want-s.open,-dt*2.2,dt*1.1); if(s.open!==want)busy=true;
+    const o=s.open; s.wall.material.opacity=mix(1,.13,o); s.wall.material.depthWrite=o<.02; s.letter.material.opacity=1-o; s.letter.visible=o<.99;
+    s.mat.color.copy(BONE).lerp(s.two?C6:C12,o);
+    // pilhas
+    const solid=top>MAXC; let n=0;
+    for(let v=1;v<=12;v++){const c=s.c[v],x=v-6.5,b=s.bars[v-1],h=Math.min(c*unit,H+1);
+      b.visible=solid&&c>0; b.scale.set(.86,Math.max(h,.001),.9*1); b.position.y=h/2;
+      if(!solid)for(let i=0;i<c;i++){dummy.position.set(x,(i+.5)*unit,0);dummy.rotation.set(0,0,0);dummy.scale.set(.86,unit*.88,.9);dummy.updateMatrix();s.cubes.setMatrixAt(n++,dummy.matrix)}
+      const e=(s.two?pD6(v):pD12(v))*s.n,m=s.marks[v-1]; m.visible=o>.5&&e>0; m.position.y=Math.min(e*unit,H+1)}
+    s.cubes.count=n; s.cubes.instanceMatrix.needsUpdate=true;
+    // chuva
+    let m=0,now=null; for(const k of s.flying){const u=(t-k.t)/.75; if(u<0)continue; now=k; if(m>=POOL)continue;
+      const y1=s.c[k.v]*unit; dummy.position.set(mix(-1.9,k.v-6.5,1-(1-u)**3),mix(BY-.1,y1+.2,u*u),mix(.1,0,u)+Math.sin(u*Math.PI)*1.3);
+      dummy.rotation.set((1-u)*5,(1-u)*3,0); const z=Math.min(.6,Math.max(unit,.28)); dummy.scale.set(z,z,z); dummy.updateMatrix(); s.rain.setMatrixAt(m++,dummy.matrix)}
+    s.rain.count=m; s.rain.instanceMatrix.needsUpdate=true; if(now)screen(s,now);
+    // dados
+    const a=s.anim,u=clamp((t-a.t0)/a.dur),k=1-u; if(u<1)busy=true;
+    s.crate.rotation.z=Math.sin(t*38)*.025*k*(u<1); s.crate.position.y=BY+1.8+Math.abs(Math.sin(t*23))*.12*k*(u<1);
+    a.d.forEach((v,i)=>{const d=s.all[s.two?6:12][i]; d.g.visible=o>.01;
+      d.g.quaternion.copy(q1.setFromAxisAngle(a.ax[i],a.spin*k*k)).multiply(d.q[v]);
+      d.g.position.set((s.two?(i?1.4:-1.4):0)+Math.sin(u*9+i*2)*.35*k,(s.two?-.9:-.55)+Math.abs(Math.sin(u*Math.PI*(3+a.dur)))*k*1.2,Math.cos(u*7+i)*.3*k)});
+  }
+  if(landed)ui(); return busy;
+}
+function posterior(){const [a,b]=S; if(a.c[1])return 0; if(b.c[1])return 1; let l=0; for(let v=2;v<=12;v++)l+=(a.c[v]-b.c[v])*Math.log(pD6(v)/pD12(v)); return 1/(1+Math.exp(-l))}
+const pc=p=>p>.9999?'mais de 99,99%':p<.0001?'menos de 0,01%':fmt(p*100,p>.99||p<.01?2:0)+'%';
+const put=(el,h)=>{if(el._h!==h){el._h=h;el.innerHTML=h}};
+function ui(){
+  const n=S[0].n,p=posterior(),one=S.find(s=>s.c[1]);
+  put($('count'),fmt(n)+' jogadas por caixa'); $('meter').hidden=!($('hint').checked||guess);
+  $('pin').style.left=(1-p)*100+'%'; put($('ma'),'2D6 na A: '+pc(p)); put($('mb'),'2D6 na B: '+pc(1-p));
+  if(!guess){
+    put($('msg'),one?`<strong>Saiu 1 na caixa ${one.L}.</strong> Dois dados somam no mínimo 2, então essa caixa só pode ter o D12.`
+      :`<strong>Uma caixa joga 1 D12 e a outra soma 2D6. Onde estão os 2D6?</strong> ${n<20?'Com poucas jogadas, as duas pilhas ainda se confundem.':n<150?'Procure a caixa que se acumula perto do 7.':'Agora cada mecanismo já deixou a sua marca.'}`);
+    put($('bets'),'<button data-g="A">Aposto na A</button><button data-g="B">Aposto na B</button>');
+  }else{
+    const t=S.find(s=>s.two).L;
+    put($('msg'),`<strong>${guess.g===t?'Acertou':'Errou'}: os 2D6 estão na ${t}.</strong> Você apostou com ${fmt(guess.n)} jogadas, quando a sua escolha tinha ${pc(guess.p)} de chance de estar certa. As linhas brancas são o esperado em teoria. Jogue mais para ver as pilhas chegarem nelas.`);
+    put($('bets'),`<button class="main" data-g="new">Embaralhar e jogar de novo</button><span class="soft">Placar: ${wins} de ${rounds}</span>`);
+  }
+}
+document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>roll(+b.dataset.n));
+$('bets').onclick=e=>{const g=e.target.dataset.g; if(!g)return; if(g==='new')return fresh();
+  const p=posterior(); guess={g,n:S[0].n,p:g==='A'?p:1-p}; rounds++; if(S.find(s=>s.two).L===g)wins++; S.forEach(s=>screen(s,s.last)); ui(); wake(1500)};
+$('hint').onchange=ui; $('no1').onchange=e=>{no1=e.target.checked;fresh()};
+
+/* ---------- cena 2: todos os caminhos. A soma já é o eixo x da rede, então empilhar é só deixar cair ---------- */
+const s2=new THREE.Group(); s2.visible=false; scene.add(s2);
+const net=new THREE.InstancedMesh(unitGeo,STD('#ffffff'),1728); net.castShadow=net.receiveShadow=true; net.frustumCulled=false; s2.add(net);
+const FY=-5.2, floor=box(21.5,.5,9,dark,0,FY-.27,0); s2.add(floor);
+const extra=new THREE.Group(); s2.add(extra);
+const LO=C('#2f7f8a'), HI=C('#ffd05c'); let P=null, prog=0, want=0, sel=null, hit=null;
+function build(n,F){
+  const tot=F**n, lo=n, cols=n*F-n+1, mid=n*(F+1)/2, w=Array(n*F+1).fill(0), it=[];
+  const depth=n<3?1:F/2, e1=V(1,0,0), rot=new THREE.Quaternion();
+  if(n===2)rot.setFromAxisAngle(Z,-Math.PI/4); if(n===3)rot.setFromUnitVectors(V(1,1,1).normalize(),e1);
+  for(let i=0;i<tot;i++){const d=[];let k=i;for(let j=0;j<n;j++){d.push(k%F+1);k=Math.floor(k/F)} const s=d.reduce((a,b)=>a+b);w[s]++;it.push({d,s})}
+  const max=Math.max(...w), U=Math.min(20/cols,8.6/Math.ceil(max/depth)), sp=n===1?U:n===2?10/(F*1.414):9.6/(F*1.5);
+  it.forEach(o=>{o.a=V(...[0,1,2].map(j=>j<n?(o.d[j]-(F+1)/2)*sp:0)).applyQuaternion(rot); if(n===1)o.a.y=FY+U/2});
+  it.sort((a,b)=>a.s-b.s||a.a.y-b.a.y); const c={};
+  it.forEach(o=>{const k=c[o.s]=(c[o.s]??-1)+1; o.b=V((o.s-mid)*U,FY+(Math.floor(k/depth)+.5)*U,(k%depth-(depth-1)/2)*U)});
+  extra.children.forEach(m=>{m.geometry.dispose();m.material.map&&m.material.map.dispose();m.material.dispose()}); extra.clear();
+  const sd=Math.sqrt(n*(F*F-1)/12), pts=[]; for(let i=0;i<=90;i++){const x=lo-1+(cols+1)*i/90; pts.push(V((x-mid)*U,FY+.05+tot*Math.exp(-((x-mid)**2)/2/sd/sd)/sd/2.5066/depth*U,depth*U/2+.15))}
+  extra.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),120,.07,6),new THREE.MeshBasicMaterial({color:'#ffffff'})));
+  for(let s=lo;s<=n*F;s++){if(cols>16&&s!==lo&&s!==n*F&&s!==Math.round(mid))continue;
+    const l=decal(tex(128,96,x=>{x.fillStyle='#ece6d6';x.font='600 68px system-ui';x.fillText(s,64,50)}),1.2,.9); l.position.set((s-mid)*U,FY+.35,depth*U/2+1.8);l.rotation.x=-.6; extra.add(l)}
+  P={n,F,tot,w,max,it,U,sp,rot,cols}; net.count=tot; sel=hit=null; prog=want=n===1?1:0; paint(); text(); view();
+}
+function paint(){const c=new THREE.Color(); P.it.forEach((o,i)=>{c.copy(LO).lerp(HI,(P.w[o.s]/P.max)**1.2); if(sel&&o.s!==sel)c.lerp(BG,.72); net.setColorAt(i,c)}); net.instanceColor.needsUpdate=true; wake(60)}
+function text(){
+  const {n,F,w,tot}=P, name=n+'D'+F;
+  put($('read'),sel?`<strong>${hit.length>1?hit.join(' + ')+' = ':'Resultado '}${sel}.</strong> ${fmt(w[sel])} de ${fmt(tot)} ${n>1?'combinações dão essa soma':'faces'} (${fmt(w[sel]/tot*100,2)}%).`
+   :n===1?`<strong>${name}: plano.</strong> Cada número tem um caminho só. Não há o que empilhar, por isso ele nunca vira sino sozinho. A linha branca é a curva normal.`
+   :!want?`<strong>${name}: ${fmt(tot)} combinações, todas com a mesma chance.</strong> ${n===2?'Elas formam um quadrado apoiado na ponta. Quem tem a mesma soma está na mesma vertical.':'Elas formam um cubo, atravessado da menor soma à maior. O meio é mais gordo que as pontas.'}`
+   :n===2?`<strong>${name}: triângulo.</strong> O meio do quadrado é mais alto que os cantos, e é só isso que faz a soma central sair mais. A linha branca é a curva normal.`
+   :`<strong>${name}: quase um sino.</strong> As fatias do cubo já acompanham de perto a curva normal, a linha branca.`);
+  $('drop').textContent=want?'Desfazer a pilha':'Soltar e empilhar'; $('drop').hidden=n===1;
+  [...$('kinds').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent===name));
+}
+const bounce=u=>{const n=7.5625,d=2.75;return u<1/d?n*u*u:u<2/d?n*(u-=1.5/d)*u+.75:u<2.5/d?n*(u-=2.25/d)*u+.9375:n*(u-=2.625/d)*u+.984375};
+const I=new THREE.Quaternion();
+function upd2(dt){
+  prog=RM?want:prog+clamp(want-prog,-dt/1.5,dt/2.1);
+  P.it.forEach((o,i)=>{const u=clamp(prog*1.6-.6*(o.s-P.n)/P.cols), e=u*u*(3-2*u), y=want?bounce(u):e;
+    dummy.position.set(mix(o.a.x,o.b.x,e),mix(o.a.y,o.b.y,y),mix(o.a.z,o.b.z,e)); dummy.quaternion.copy(P.rot).slerp(I,e);
+    dummy.scale.setScalar(mix(P.sp*(P.n===3?.62:.86),P.U*.9,e)); dummy.updateMatrix(); net.setMatrixAt(i,dummy.matrix)});
+  net.instanceMatrix.needsUpdate=true; extra.visible=prog>.96; return prog!==want;
+}
+$('kinds').innerHTML=['1D12','2D6','3D6','2D12','3D12'].map(k=>`<button aria-pressed="false">${k}</button>`).join('');
+$('kinds').onclick=e=>{if(e.target.tagName==='BUTTON'){const[a,b]=e.target.textContent.split('D');build(+a,+b)}};
+$('drop').onclick=()=>{want=1-want;sel=hit=null;paint();text();view();wake(2600)};
+const ray=new THREE.Raycaster();
+function pick(e){if(mode!==2||prog!==want)return; const b=ren.domElement.getBoundingClientRect();
+  ray.setFromCamera({x:(e.clientX-b.left)/b.width*2-1,y:1-(e.clientY-b.top)/b.height*2},cam);
+  const h=ray.intersectObject(net)[0],o=h&&P.it[h.instanceId],id=o?o.d.join():''; if(id===(hit?hit.join():''))return; hit=o?o.d:null; const s=o?o.s:null; if(s!==sel){sel=s;paint()} text()}
+ren.domElement.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'&&!e.buttons)pick(e)}); ren.domElement.addEventListener('click',pick);
+
+/* ---------- câmera e laço ---------- */
+let mode=1, goal=null, raf=0, until=0, prev=0; const sph=new THREE.Spherical();
+function view(now){
+  const W=stage.clientWidth,Hh=stage.clientHeight; if(!W)return; ren.setSize(W,Hh); cam.aspect=W/Hh; cam.updateProjectionMatrix();
+  const narrow=W<600; let w,h,y,az=0,pol=1.42,d=3;
+  if(mode===1){S[0].g.position.set(narrow?0:-6.9,narrow?14.6:0,0);S[1].g.position.set(narrow?0:6.9,0,0); w=narrow?13.4:27.4;h=narrow?28.6:14.2;y=narrow?13.2:5.6}
+  else{w=22.5;h=13.4;y=-.2;d=5; if(P&&!want){pol=1.45;az=P.n===3?.45:0}else{az=0;pol=1.34}}
+  const tan=Math.tan(cam.fov*Math.PI/360), dist=Math.max(h/2/tan,w/2/tan/cam.aspect)*1.04+d;
+  ctl.minAzimuthAngle=mode===1?-.8:-Infinity; ctl.maxAzimuthAngle=mode===1?.8:Infinity; ctl.minPolarAngle=.5; ctl.maxPolarAngle=1.6;
+  goal={az,pol,dist,y,now:now||RM}; wake(1300);
+}
+ctl.addEventListener('start',()=>{if(goal){ctl.target.y=goal.y;goal=null}}); ctl.addEventListener('change',()=>wake(150));
+function wake(ms){until=Math.max(until,performance.now()+ms); if(!raf){prev=performance.now();raf=requestAnimationFrame(frame)}}
+function frame(){
+  const t=performance.now(),dt=Math.min(.05,(t-prev)/1000); prev=t; raf=0;
+  const busy=mode===1?upd1(t/1000,dt):upd2(dt);
+  if(goal){const k=goal.now?1:1-Math.exp(-dt*5); sph.setFromVector3(cam.position.clone().sub(ctl.target));
+    sph.theta=mix(sph.theta,goal.az,k);sph.phi=mix(sph.phi,goal.pol,k);sph.radius=mix(sph.radius,goal.dist,k); ctl.target.set(0,mix(ctl.target.y,goal.y,k),0); cam.position.setFromSpherical(sph).add(ctl.target)}
+  ctl.update(); ren.render(scene,cam);
+  if(busy||t<until)raf=requestAnimationFrame(frame);
+}
+function setMode(m){mode=m;s1.visible=m===1;s2.visible=m===2;$('p1').hidden=m!==1;$('p2').hidden=m!==2;stage.classList.toggle('paths',m===2);$('m1').setAttribute('aria-pressed',m===1);$('m2').setAttribute('aria-pressed',m===2);view(true)}
+$('m1').onclick=()=>setMode(1);$('m2').onclick=()=>setMode(2);
+cam.position.set(0,8,50); let lw=0; new ResizeObserver(()=>{if(stage.clientWidth!==lw){lw=stage.clientWidth;view(true)}}).observe(stage);
+build(2,6); fresh(); setMode(1);
+
+}
+try{start()}catch(e){console.error(e);$('fail').hidden=false}
+</script>
+</body>
+</html>
